@@ -28,10 +28,10 @@ export class AdaptiveWriteSmoother {
   // Pause the network source only when this much data is buffered in user space.
   // NOTE: write() returning false (buffer >= highWaterMark) is intentionally NOT used as a trigger,
   // otherwise the socket stops/starts every highWaterMark bytes and the TCP window collapses.
-  private static readonly FAST_BUFFER = 32 * 1024 * 1024
-  private static readonly SLOW_BUFFER = 8 * 1024 * 1024
-  // Below ~30MB/s sustained flush speed we treat the target as a congested HDD
-  private static readonly SLOW_DISK_BYTES_PER_MS = 30 * 1024
+  private static readonly FAST_BUFFER = 48 * 1024 * 1024
+  private static readonly SLOW_BUFFER = 16 * 1024 * 1024
+  // Below ~15MB/s sustained flush speed we treat the target as a congested HDD
+  private static readonly SLOW_DISK_BYTES_PER_MS = 15 * 1024
 
   public recordDrain(durationMs: number, flushedBytes: number): number {
     const bytesPerMs = flushedBytes / Math.max(1, durationMs)
@@ -42,8 +42,8 @@ export class AdaptiveWriteSmoother {
     this.avgBytesPerMs = this.throughputHistory.reduce((a, b) => a + b, 0) / this.throughputHistory.length
 
     // HDD write rate smoothing: only add a short settle delay when the disk is genuinely slow.
-    if (this.avgBytesPerMs < AdaptiveWriteSmoother.SLOW_DISK_BYTES_PER_MS) {
-      return Math.min(20, Math.max(2, Math.floor(durationMs * 0.1)))
+    if (this.avgBytesPerMs < AdaptiveWriteSmoother.SLOW_DISK_BYTES_PER_MS && durationMs >= 50) {
+      return Math.min(10, Math.max(1, Math.floor(durationMs * 0.05)))
     }
     return 0
   }
@@ -79,6 +79,23 @@ interface ActiveMobileUpload {
   destPath: string
 }
 
+interface ChunkedUploadSession {
+  id: string
+  fileName: string
+  safeName: string
+  senderName: string
+  targetIp: string
+  destPath: string
+  partPath: string
+  fileSize: number
+  receivedBytes: number
+  lastIpcTime: number
+  isTargetingDesktop: boolean
+  activeRequests: Set<http.IncomingMessage>
+  activeWriteStreams: Set<fs.WriteStream>
+  cancelled: boolean
+}
+
 function getAvailableFilePath(baseDir: string, relativePath: string): string {
   const cleanPath = relativePath.replace(/\\/g, '/').replace(/^(\/|[a-zA-Z]:\/)+/, '')
   const parts = cleanPath.split('/').filter(p => p && p !== '.' && p !== '..')
@@ -109,6 +126,7 @@ class WebServerManager extends EventEmitter {
   private currentPin = ''
   private sseClients: Set<SseClient> = new Set()
   private activeUploads = new Map<string, ActiveMobileUpload>()
+  private chunkedUploads = new Map<string, ChunkedUploadSession>()
   private pendingDownloads = new Map<string, WebFileItem>()
   private activeSpeedTestSessions = new Map<string, {
     id: string
@@ -160,8 +178,8 @@ class WebServerManager extends EventEmitter {
       this.server = http.createServer((req, res) => {
         // Enable CORS
         res.setHeader('Access-Control-Allow-Origin', '*')
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-File-Name, X-Target-Ip, X-Sender-Name, X-File-Size, X-Share-Pin')
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS')
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range, X-File-Name, X-Target-Ip, X-Sender-Name, X-File-Size, X-Share-Pin')
 
         if (req.method === 'OPTIONS') {
           res.writeHead(204)
@@ -354,7 +372,19 @@ class WebServerManager extends EventEmitter {
           return
         }
 
-        // 4. Upload Endpoint (Mobile -> Desktop / Relay)
+        // 4. Upload Endpoints (Mobile -> Desktop / Relay)
+        if (url.pathname === '/api/upload/init' && req.method === 'POST') {
+          this.handleChunkedUploadInit(req, res)
+          return
+        }
+        if (url.pathname === '/api/upload/chunk' && req.method === 'PUT') {
+          this.handleChunkedUploadChunk(req, res, url)
+          return
+        }
+        if (url.pathname === '/api/upload/complete' && req.method === 'POST') {
+          this.handleChunkedUploadComplete(res, url)
+          return
+        }
         if (url.pathname === '/api/upload' && req.method === 'POST') {
           this.handleUpload(req, res)
           return
@@ -363,7 +393,7 @@ class WebServerManager extends EventEmitter {
         // 5. Download Endpoint (Mobile Download File)
         if (url.pathname.startsWith('/api/download/')) {
           const fileId = url.pathname.replace('/api/download/', '')
-          this.handleDownload(fileId, res)
+          this.handleDownload(req, fileId, res)
           return
         }
 
@@ -632,7 +662,260 @@ class WebServerManager extends EventEmitter {
     })
   }
 
+  private async handleChunkedUploadInit(req: http.IncomingMessage, res: http.ServerResponse) {
+    let body = ''
+    req.on('data', chunk => {
+      body += chunk.toString()
+      if (body.length > 64 * 1024) {
+        req.destroy()
+      }
+    })
+    req.on('end', async () => {
+      try {
+        const data = JSON.parse(body || '{}')
+        const fileName = String(data.fileName || `upload_${Date.now()}.bin`)
+        const senderName = String(data.senderName || '手机用户')
+        const targetIp = String(data.targetIp || '')
+        const fileSize = Number(data.fileSize || 0)
+
+        const currentSaveDir = this.saveDir || path.join(os.homedir(), 'Downloads')
+        const destPath = getAvailableFilePath(currentSaveDir, fileName)
+        const partPath = `${destPath}.part`
+        const safeName = path.basename(destPath)
+
+        // Pre-allocate file on disk and close immediately so concurrent WriteStreams can write disjoint ranges
+        const fh = await fs.promises.open(partPath, 'w+')
+        try {
+          if (fileSize > 0) {
+            await fh.truncate(fileSize)
+          }
+        } finally {
+          await fh.close()
+        }
+
+        const transferId = `mobile-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+        const desktopInfo = this.getMyInfoCallback()
+        const isTargetingDesktop = !targetIp || targetIp === desktopInfo.ip
+
+        this.chunkedUploads.set(transferId, {
+          id: transferId,
+          fileName,
+          safeName,
+          senderName,
+          targetIp,
+          destPath,
+          partPath,
+          fileSize,
+          receivedBytes: 0,
+          lastIpcTime: 0,
+          isTargetingDesktop,
+          activeRequests: new Set(),
+          activeWriteStreams: new Set(),
+          cancelled: false
+        })
+
+        if (isTargetingDesktop) {
+          this.emit('mobile-upload-start', {
+            id: transferId,
+            senderName,
+            fileName: safeName,
+            totalSize: fileSize
+          })
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({
+          success: true,
+          uploadId: transferId,
+          chunkSize: 4 * 1024 * 1024
+        }))
+      } catch (err: any) {
+        res.writeHead(500, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ success: false, error: err?.message || 'Init failed' }))
+      }
+    })
+  }
+
+  private handleChunkedUploadChunk(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+    const uploadId = url.searchParams.get('id') || ''
+    const offsetStr = url.searchParams.get('offset') || '0'
+    const offset = Number(offsetStr)
+    const session = this.chunkedUploads.get(uploadId)
+
+    if (!session || session.cancelled) {
+      res.writeHead(499, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ success: false, cancelled: true, error: 'Upload session not found or cancelled' }))
+      req.destroy()
+      return
+    }
+
+    if (!Number.isInteger(offset) || offset < 0) {
+      res.writeHead(400, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ success: false, error: 'Invalid chunk offset' }))
+      return
+    }
+
+    req.socket?.setNoDelay(true)
+    session.activeRequests.add(req)
+
+    const writeStream = fs.createWriteStream(session.partPath, {
+      flags: 'r+',
+      start: offset,
+      highWaterMark: 2 * 1024 * 1024,
+      autoClose: true
+    })
+    session.activeWriteStreams.add(writeStream)
+
+    let chunkBytes = 0
+    let finished = false
+
+    const cleanupReq = () => {
+      session.activeRequests.delete(req)
+      session.activeWriteStreams.delete(writeStream)
+    }
+
+    req.on('data', (chunk: Buffer) => {
+      if (session.cancelled || finished) return
+      chunkBytes += chunk.length
+      session.receivedBytes += chunk.length
+
+      if (session.isTargetingDesktop) {
+        const now = Date.now()
+        if (now - session.lastIpcTime > 150 || session.receivedBytes >= session.fileSize) {
+          session.lastIpcTime = now
+          this.emit('mobile-upload-progress', {
+            id: session.id,
+            senderName: session.senderName,
+            fileName: session.safeName,
+            bytesTransferred: Math.min(session.receivedBytes, session.fileSize),
+            totalSize: session.fileSize,
+            progress: session.fileSize > 0 ? Math.min(0.99, session.receivedBytes / session.fileSize) : 1
+          })
+        }
+      }
+
+      const canWrite = writeStream.write(chunk)
+      if (!canWrite) {
+        req.pause()
+        writeStream.once('drain', () => {
+          if (!session.cancelled && !finished) req.resume()
+        })
+      }
+    })
+
+    req.on('end', () => {
+      if (session.cancelled) {
+        cleanupReq()
+        try { writeStream.destroy() } catch {}
+        return
+      }
+      writeStream.end(() => {
+        finished = true
+        cleanupReq()
+        if (!res.headersSent) {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ success: true, written: chunkBytes }))
+        }
+      })
+    })
+
+    const onError = (err: Error) => {
+      if (finished) return
+      finished = true
+      cleanupReq()
+      try { writeStream.destroy() } catch {}
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ success: false, error: err.message }))
+      }
+    }
+
+    req.on('error', onError)
+    writeStream.on('error', onError)
+    req.on('close', () => {
+      if (!finished) {
+        cleanupReq()
+        try { writeStream.destroy() } catch {}
+      }
+    })
+  }
+
+  private async handleChunkedUploadComplete(res: http.ServerResponse, url: URL) {
+    const uploadId = url.searchParams.get('id') || ''
+    const session = this.chunkedUploads.get(uploadId)
+    if (!session || session.cancelled) {
+      res.writeHead(499, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ success: false, cancelled: true }))
+      return
+    }
+
+    this.chunkedUploads.delete(uploadId)
+
+    try {
+      for (const ws of session.activeWriteStreams) {
+        try { ws.destroy() } catch {}
+      }
+      if (fs.existsSync(session.partPath)) {
+        await fs.promises.rename(session.partPath, session.destPath)
+      }
+
+      if (session.isTargetingDesktop) {
+        this.emit('mobile-upload-complete', {
+          id: session.id,
+          senderName: session.senderName,
+          fileName: session.safeName,
+          path: session.destPath,
+          totalSize: session.fileSize
+        })
+      } else {
+        const fileId = `web-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+        this.addPendingDownload({
+          id: fileId,
+          name: session.safeName,
+          size: session.fileSize,
+          path: session.destPath,
+          senderName: session.senderName,
+          targetIp: session.targetIp,
+          time: Date.now()
+        })
+      }
+
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ success: true, message: 'Chunked upload completed' }))
+    } catch (err: any) {
+      try { if (fs.existsSync(session.partPath)) fs.unlinkSync(session.partPath) } catch {}
+      this.emit('mobile-upload-error', { id: session.id, error: err?.message || 'Complete failed' })
+      res.writeHead(500, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ success: false, error: err?.message || 'Complete failed' }))
+    }
+  }
+
   public cancelUpload(transferId: string): boolean {
+    const chunked = this.chunkedUploads.get(transferId)
+    if (chunked) {
+      chunked.cancelled = true
+      this.chunkedUploads.delete(transferId)
+      for (const req of chunked.activeRequests) {
+        try {
+          req.socket?.destroy()
+          req.destroy()
+        } catch {}
+      }
+      for (const ws of chunked.activeWriteStreams) {
+        try { ws.destroy() } catch {}
+      }
+      try {
+        if (fs.existsSync(chunked.partPath)) {
+          fs.unlink(chunked.partPath, () => {})
+        }
+      } catch {}
+      this.broadcastEvent({
+        type: 'transfer-cancelled',
+        id: transferId
+      })
+      return true
+    }
+
     const upload = this.activeUploads.get(transferId)
     if (upload) {
       this.activeUploads.delete(transferId)
@@ -666,7 +949,7 @@ class WebServerManager extends EventEmitter {
     return false
   }
 
-  private handleDownload(fileId: string, res: http.ServerResponse) {
+  private handleDownload(req: http.IncomingMessage, fileId: string, res: http.ServerResponse) {
     const fileItem = this.pendingDownloads.get(fileId)
     if (!fileItem || !fs.existsSync(fileItem.path)) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
@@ -678,6 +961,36 @@ class WebServerManager extends EventEmitter {
     const encodedName = encodeURIComponent(fileItem.name)
 
     res.socket?.setNoDelay(true)
+
+    const rangeHeader = req.headers.range
+    if (rangeHeader && stat.size > 0) {
+      const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader)
+      if (match) {
+        const start = parseInt(match[1], 10)
+        const end = match[2] ? Math.min(parseInt(match[2], 10), stat.size - 1) : stat.size - 1
+        if (start >= stat.size || start > end) {
+          res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` })
+          res.end()
+          return
+        }
+        res.writeHead(206, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Content-Length': end - start + 1,
+          'Content-Disposition': `attachment; filename="${encodedName}"; filename*=UTF-8''${encodedName}`,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-transform'
+        })
+        const readStream = fs.createReadStream(fileItem.path, {
+          start,
+          end,
+          highWaterMark: 2 * 1024 * 1024
+        })
+        readStream.pipe(res)
+        return
+      }
+    }
+
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
       'Content-Length': stat.size,
@@ -686,7 +999,7 @@ class WebServerManager extends EventEmitter {
       'Cache-Control': 'no-transform'
     })
 
-    const readStream = fs.createReadStream(fileItem.path, { highWaterMark: 1024 * 1024 })
+    const readStream = fs.createReadStream(fileItem.path, { highWaterMark: 2 * 1024 * 1024 })
     readStream.pipe(res)
   }
 
@@ -699,7 +1012,7 @@ class WebServerManager extends EventEmitter {
   }
 
   public hasActiveTransfers(): boolean {
-    return this.activeUploads.size > 0 || this.activeSpeedTestSessions.size > 0
+    return this.activeUploads.size > 0 || this.chunkedUploads.size > 0 || this.activeSpeedTestSessions.size > 0
   }
 
   private getMobileHtmlPage(): string {
@@ -883,7 +1196,7 @@ class WebServerManager extends EventEmitter {
     ensureScreenAwake();
 
     window.addEventListener('beforeunload', function(e) {
-      if (activeXhr || (uploadFileQueue && uploadFileQueue.length > 0)) {
+      if (activeXhr || activeUploadAborts.length > 0 || (uploadFileQueue && uploadFileQueue.length > 0)) {
         e.preventDefault();
         e.returnValue = '文件正在传输中，离开页面将中断传输！';
         return e.returnValue;
@@ -908,6 +1221,8 @@ class WebServerManager extends EventEmitter {
     let peersList = [];
     let downloadsMap = new Map();
     let activeXhr = null;
+    let activeUploadAborts = [];
+    let isUploadCancelled = false;
     let uploadFileQueue = [];
 
     const evtSource = new EventSource('/api/events?pin=' + encodeURIComponent(currentPin));
@@ -976,10 +1291,15 @@ class WebServerManager extends EventEmitter {
               statusBadge.style.color = '#34d399';
             });
         } else if (data.type === 'transfer-cancelled') {
+          isUploadCancelled = true;
           if (activeXhr) {
             activeXhr.abort();
             activeXhr = null;
           }
+          activeUploadAborts.forEach(function(ctrl) {
+            try { ctrl.abort(); } catch (err) {}
+          });
+          activeUploadAborts = [];
           uploadFileQueue = [];
           const progressCard = document.getElementById('uploadProgressCard');
           const fileNameEl = document.getElementById('uploadFileName');
@@ -1086,9 +1406,110 @@ class WebServerManager extends EventEmitter {
       });
     }
 
+    async function uploadFileChunked(file, fileNameEl, percentEl, fillEl) {
+      const initRes = await fetch('/api/upload/init?pin=' + encodeURIComponent(currentPin), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Share-Pin': currentPin
+        },
+        body: JSON.stringify({
+          fileName: file.name,
+          fileSize: file.size,
+          senderName: myNickname,
+          targetIp: targetDeviceIp
+        })
+      });
+      if (initRes.status === 401) {
+        sessionStorage.removeItem('mobile_pin');
+        alert('配对授权码失效，请重新输入配对码');
+        location.reload();
+        return 'stop';
+      }
+      const initJson = await initRes.json();
+      if (!initRes.ok || !initJson.success) {
+        throw new Error(initJson.error || 'Init failed');
+      }
+
+      const uploadId = initJson.uploadId;
+      const chunkSize = initJson.chunkSize || (4 * 1024 * 1024);
+      const chunks = [];
+      for (let offset = 0; offset < file.size; offset += chunkSize) {
+        chunks.push({ offset: offset, end: Math.min(offset + chunkSize, file.size) });
+      }
+
+      const startTime = Date.now();
+      let completedBytes = 0;
+      let nextIdx = 0;
+      const CONCURRENCY = Math.min(4, chunks.length || 1);
+
+      async function uploadChunkWithRetry(chunkMeta) {
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (isUploadCancelled) throw new Error('CANCELLED');
+          const ctrl = new AbortController();
+          activeUploadAborts.push(ctrl);
+          try {
+            const slice = file.slice(chunkMeta.offset, chunkMeta.end);
+            const res = await fetch('/api/upload/chunk?id=' + encodeURIComponent(uploadId) + '&offset=' + chunkMeta.offset + '&pin=' + encodeURIComponent(currentPin), {
+              method: 'PUT',
+              headers: { 'X-Share-Pin': currentPin },
+              body: slice,
+              signal: ctrl.signal
+            });
+            if (res.status === 499) {
+              throw new Error('REMOTE_CANCELLED');
+            }
+            if (!res.ok) {
+              throw new Error('HTTP ' + res.status);
+            }
+            completedBytes += (chunkMeta.end - chunkMeta.offset);
+            const pct = Math.min(99, Math.round((completedBytes / file.size) * 100));
+            const elapsedSec = Math.max(0.1, (Date.now() - startTime) / 1000);
+            const mbps = (completedBytes / 1024 / 1024) / elapsedSec;
+            percentEl.textContent = pct + '% · ' + mbps.toFixed(1) + ' MB/s';
+            fillEl.style.width = pct + '%';
+            return;
+          } catch (err) {
+            lastErr = err;
+            if (isUploadCancelled || (err && (err.name === 'AbortError' || err.message === 'REMOTE_CANCELLED' || err.message === 'CANCELLED'))) {
+              throw err;
+            }
+          } finally {
+            const idx = activeUploadAborts.indexOf(ctrl);
+            if (idx !== -1) activeUploadAborts.splice(idx, 1);
+          }
+        }
+        throw lastErr || new Error('Chunk upload failed');
+      }
+
+      const workers = [];
+      for (let w = 0; w < CONCURRENCY; w++) {
+        workers.push((async function() {
+          while (nextIdx < chunks.length && !isUploadCancelled) {
+            const current = chunks[nextIdx++];
+            await uploadChunkWithRetry(current);
+          }
+        })());
+      }
+      await Promise.all(workers);
+      if (isUploadCancelled) return 'cancelled';
+
+      const completeRes = await fetch('/api/upload/complete?id=' + encodeURIComponent(uploadId) + '&pin=' + encodeURIComponent(currentPin), {
+        method: 'POST',
+        headers: { 'X-Share-Pin': currentPin }
+      });
+      if (completeRes.status === 499) return 'cancelled';
+      if (!completeRes.ok) throw new Error('Complete failed');
+      percentEl.textContent = '100%';
+      fillEl.style.width = '100%';
+      return 'ok';
+    }
+
     function uploadFiles(files) {
       if (!files || files.length === 0) return;
       ensureScreenAwake();
+      isUploadCancelled = false;
       const progressCard = document.getElementById('uploadProgressCard');
       const fileNameEl = document.getElementById('uploadFileName');
       const percentEl = document.getElementById('uploadPercent');
@@ -1097,7 +1518,8 @@ class WebServerManager extends EventEmitter {
       progressCard.style.display = 'block';
 
       uploadFileQueue = Array.from(files);
-      function processNext() {
+      async function processNext() {
+        if (isUploadCancelled) return;
         if (uploadFileQueue.length === 0) {
           fileNameEl.textContent = '✅ 全部发送完成！';
           percentEl.textContent = '100%';
@@ -1110,6 +1532,30 @@ class WebServerManager extends EventEmitter {
         fileNameEl.textContent = file.name;
         percentEl.textContent = '0%';
         fillEl.style.width = '0%';
+
+        // Use 4-way concurrent chunked upload for files >= 8MB
+        if (file.size >= 8 * 1024 * 1024) {
+          try {
+            const status = await uploadFileChunked(file, fileNameEl, percentEl, fillEl);
+            if (status === 'ok') {
+              processNext();
+            } else if (status === 'cancelled') {
+              uploadFileQueue = [];
+              fileNameEl.textContent = '❌ 对方已中止传输';
+              setTimeout(() => { progressCard.style.display = 'none'; }, 2000);
+            }
+          } catch (err) {
+            if (isUploadCancelled || (err && err.message === 'REMOTE_CANCELLED')) {
+              uploadFileQueue = [];
+              fileNameEl.textContent = '❌ 对方已中止传输';
+              setTimeout(() => { progressCard.style.display = 'none'; }, 2000);
+              return;
+            }
+            alert('上传失败: ' + file.name);
+            progressCard.style.display = 'none';
+          }
+          return;
+        }
 
         const xhr = new XMLHttpRequest();
         activeXhr = xhr;

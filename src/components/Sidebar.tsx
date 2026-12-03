@@ -1,5 +1,5 @@
 import React from 'react'
-import { Send, History, Settings, ArrowRightLeft, Smartphone } from 'lucide-react'
+import { Send, History, Settings, ArrowRightLeft, Smartphone, Zap } from 'lucide-react'
 import { ShibaAvatar } from './ShibaAvatar'
 import logoImg from '../../logo.png'
 import { Language, t } from '../locales/i18n'
@@ -12,6 +12,9 @@ interface SidebarProps {
   myIp: string
   hasActiveTransfer?: boolean
   onOpenWebShare?: () => void
+  onOpenHotspot?: () => void
+  isHotspotActive?: boolean
+  theme?: 'dark' | 'light'
   language?: Language
 }
 
@@ -23,8 +26,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   myIp,
   hasActiveTransfer,
   onOpenWebShare,
+  onOpenHotspot,
+  isHotspotActive,
+  theme = 'dark',
   language = 'en'
 }) => {
+  const isLight = theme === 'light'
   return (
     <div className="w-64 liquid-glass-sidebar flex flex-col justify-between h-full p-6 text-white select-none border-r border-white/10">
       {/* App Logo */}
@@ -97,10 +104,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {onOpenWebShare && (
             <button
               onClick={onOpenWebShare}
-              className="w-full flex items-center gap-3 px-4 py-3 mt-4 bg-gradient-to-r from-sky-500/20 to-blue-500/20 hover:from-sky-500/30 hover:to-blue-500/30 border border-sky-500/30 text-sky-300 font-medium text-sm rounded-xl transition shadow-lg shadow-sky-500/10"
+              className={`soft-tint-btn w-full flex items-center gap-3 px-4 py-3 mt-4 border font-medium text-sm rounded-xl transition ${
+                isLight
+                  ? 'bg-sky-50 hover:bg-sky-100 border-sky-200 text-sky-800 shadow-sm'
+                  : 'bg-gradient-to-r from-sky-500/20 to-blue-500/20 hover:from-sky-500/30 hover:to-blue-500/30 border-sky-500/30 text-sky-300 shadow-lg shadow-sky-500/10'
+              }`}
             >
-              <Smartphone className="w-4 h-4 text-sky-400" />
+              <Smartphone className={`w-4 h-4 ${isLight ? 'text-sky-600' : 'text-sky-400'}`} />
               <span>{t('mobileShare', language)}</span>
+            </button>
+          )}
+
+          {onOpenHotspot && (
+            <button
+              onClick={onOpenHotspot}
+              className={`soft-tint-btn w-full flex items-center justify-between px-4 py-3 mt-2 border font-medium text-sm rounded-xl transition ${
+                isHotspotActive
+                  ? (isLight
+                      ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800 shadow-sm'
+                      : 'bg-gradient-to-r from-emerald-500/20 to-amber-500/20 border-emerald-500/40 text-emerald-300 shadow-lg shadow-emerald-500/10')
+                  : (isLight
+                      ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900 shadow-sm'
+                      : 'bg-gradient-to-r from-amber-500/15 to-orange-500/15 hover:from-amber-500/25 hover:to-orange-500/25 border-amber-500/30 text-amber-300 shadow-lg shadow-amber-500/10')
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <Zap className={`w-4 h-4 ${
+                  isHotspotActive
+                    ? (isLight ? 'text-emerald-600' : 'text-emerald-400')
+                    : (isLight ? 'text-amber-600' : 'text-amber-400')
+                }`} />
+                <span>{t('hotspotDirect', language)}</span>
+              </div>
+              {isHotspotActive && (
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)] animate-pulse"></span>
+              )}
             </button>
           )}
         </nav>

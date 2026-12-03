@@ -4,6 +4,7 @@ import { Radar } from './components/Radar'
 import { FileList } from './components/FileList'
 import { DynamicIsland } from './components/DynamicIsland'
 import { WebShareModal } from './components/WebShareModal'
+import { HotspotModal } from './components/HotspotModal'
 import { 
   FileText, 
   Check, 
@@ -15,7 +16,11 @@ import {
   Play,
   Pause,
   X,
-  AlertTriangle
+  AlertTriangle,
+  Zap,
+  ShieldCheck,
+  ShieldAlert,
+  RotateCcw
 } from 'lucide-react'
 import { ShibaAvatar } from './components/ShibaAvatar'
 import { Language, t } from './locales/i18n'
@@ -47,10 +52,23 @@ declare global {
       toggleWebServer: (enable: boolean) => Promise<{ isRunning: boolean; port: number; url: string; pin?: string }>;
       shareFileToWeb: (filePath: string) => Promise<boolean>;
       startSpeedTest: (targetIp: string) => Promise<{ success: boolean; speedMbps?: number; error?: string }>;
+      getWifiInfo: () => Promise<any>;
+      getHotspotStatus: () => Promise<any>;
+      startHotspot: (options?: { useEphemeralPassword?: boolean }) => Promise<any>;
+      stopHotspot: () => Promise<any>;
+      invitePeerHotspot: (targetIp: string, useEphemeralPassword?: boolean) => Promise<any>;
+      acceptHotspotInvite: (payload: { ssid: string; password: string; hostIp: string }) => Promise<any>;
+      restorePreviousWifi: () => Promise<any>;
+      checkFirewallRule: () => Promise<{ allowed: boolean; ruleName: string }>;
+      allowHotspotFirewall: () => Promise<{ success: boolean; allowed: boolean; error?: string }>;
+      openHotspotSettings: () => Promise<boolean>;
       onDeviceListUpdate: (callback: (devices: any[]) => void) => () => void;
       onTransferProgress: (callback: (data: any) => void) => () => void;
       onIncomingTransfer: (callback: (data: { id: string; senderName: string; files: any[]; totalSize: number }) => void) => () => void;
       onConfirmAppClose: (callback: () => void) => () => void;
+      onHotspotInvite: (callback: (data: any) => void) => () => void;
+      onHotspotStateChange: (callback: (data: any) => void) => () => void;
+      onLocalIpChanged: (callback: (ip: string) => void) => () => void;
     }
   }
 }
@@ -139,6 +157,37 @@ export default function App() {
   const [history, setHistory] = useState<TransferRecord[]>([])
   const [saveDir, setSaveDir] = useState('Downloads (下载) 目录')
   const [isWebShareOpen, setIsWebShareOpen] = useState(false)
+  const [isHotspotOpen, setIsHotspotOpen] = useState(false)
+  const [hotspotModalBanner, setHotspotModalBanner] = useState<{
+    error?: string
+    warning?: string
+    canOpenSettings?: boolean
+  } | null>(null)
+  const [isHostHotspotActive, setIsHostHotspotActive] = useState(false)
+  const [clientHotspotState, setClientHotspotState] = useState<{ isClientOnHotspot: boolean; previousWifiProfile: string; connectedHotspotSsid: string }>({
+    isClientOnHotspot: false,
+    previousWifiProfile: '',
+    connectedHotspotSsid: ''
+  })
+  const clientHotspotStateRef = useRef(clientHotspotState)
+  useEffect(() => {
+    clientHotspotStateRef.current = clientHotspotState
+  }, [clientHotspotState])
+  const [firewallAllowed, setFirewallAllowed] = useState(true)
+  const [isFirewallBusy, setIsFirewallBusy] = useState(false)
+  const [incomingHotspotInvite, setIncomingHotspotInvite] = useState<{
+    inviteId: string
+    senderName: string
+    senderIp: string
+    ssid: string
+    password: string
+    hostIp: string
+    band: string
+    token: string
+  } | null>(null)
+  const [isSwitchingHotspot, setIsSwitchingHotspot] = useState(false)
+  const [hotspotInviteError, setHotspotInviteError] = useState('')
+  const [restoreWifiPrompt, setRestoreWifiPrompt] = useState<string | null>(null)
   const [speedTestState, setSpeedTestState] = useState<{ isRunning: boolean; speedMbps?: number; progress?: number; targetIp?: string } | null>(null)
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   const [showAppCloseConfirm, setShowAppCloseConfirm] = useState(false)
@@ -195,6 +244,15 @@ export default function App() {
     window.electronAPI.getMyIp().then(ip => setMyIp(ip))
     window.electronAPI.getSaveDir().then(dir => setSaveDir(dir))
     window.electronAPI.getMyAvatarIndex().then(idx => setMyAvatarIndex(idx))
+    window.electronAPI.getHotspotStatus?.().then(status => {
+      if (status) {
+        setIsHostHotspotActive(Boolean(status.isRunning))
+        if (status.clientState) setClientHotspotState(status.clientState)
+      }
+    }).catch(() => {})
+    window.electronAPI.checkFirewallRule?.().then(fw => {
+      if (fw) setFirewallAllowed(Boolean(fw.allowed))
+    }).catch(() => {})
 
     // 2. Setup mDNS peer updates
     const unsubscribeDevices = window.electronAPI.onDeviceListUpdate((peerList) => {
@@ -280,11 +338,35 @@ export default function App() {
       setShowAppCloseConfirm(true)
     }) : () => {}
 
+    const unsubscribeLocalIp = window.electronAPI.onLocalIpChanged ? window.electronAPI.onLocalIpChanged((ip) => {
+      setMyIp(ip)
+    }) : () => {}
+
+    const unsubscribeHotspotInvite = window.electronAPI.onHotspotInvite ? window.electronAPI.onHotspotInvite((invite) => {
+      setHotspotInviteError('')
+      setIncomingHotspotInvite(invite)
+    }) : () => {}
+
+    const unsubscribeHotspotState = window.electronAPI.onHotspotStateChange ? window.electronAPI.onHotspotStateChange((data) => {
+      if (typeof data?.isHostHotspotActive === 'boolean') {
+        setIsHostHotspotActive(data.isHostHotspotActive)
+      }
+      if (data?.localIp) {
+        setMyIp(data.localIp)
+      }
+      if (data?.clientState) {
+        setClientHotspotState(data.clientState)
+      }
+    }) : () => {}
+
     return () => {
       unsubscribeDevices()
       unsubscribeIncoming()
       unsubscribeProgress()
       unsubscribeClose()
+      unsubscribeLocalIp()
+      unsubscribeHotspotInvite()
+      unsubscribeHotspotState()
     }
   }, [])
 
@@ -313,11 +395,23 @@ export default function App() {
           setIsWebShareOpen(false)
           return
         }
+        if (isHotspotOpen) {
+          setIsHotspotOpen(false)
+          return
+        }
+        if (restoreWifiPrompt) {
+          setRestoreWifiPrompt(null)
+          return
+        }
+        if (incomingHotspotInvite && !isSwitchingHotspot) {
+          setIncomingHotspotInvite(null)
+          return
+        }
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [showAppCloseConfirm, showCancelConfirm, speedTestState, selectedDevice, selectedFiles, isWebShareOpen])
+  }, [showAppCloseConfirm, showCancelConfirm, speedTestState, selectedDevice, selectedFiles, isWebShareOpen, isHotspotOpen, restoreWifiPrompt, incomingHotspotInvite, isSwitchingHotspot])
 
   const handleTransferComplete = (data: any, status: 'completed' | 'failed' | 'declined' | 'cancelled') => {
     // Skip if this transfer was already cancelled or already completed
@@ -375,6 +469,9 @@ export default function App() {
           setSelectedFiles([])
         } else {
           setIncomingTransfer(null)
+        }
+        if (status === 'completed' && clientHotspotStateRef.current.isClientOnHotspot && clientHotspotStateRef.current.previousWifiProfile) {
+          setRestoreWifiPrompt(clientHotspotStateRef.current.previousWifiProfile)
         }
       }, 3000)
     }
@@ -521,7 +618,84 @@ export default function App() {
       setMyNickname(saved)
     }
   }
+
+  const handleHotspotInvitePeer = async (device: Device) => {
+    try {
+      const res = await window.electronAPI.invitePeerHotspot(device.ip)
+      if (!res?.success) {
+        setHotspotModalBanner({
+          error: res?.error || '启动 5GHz 热点失败',
+          canOpenSettings: Boolean(res?.canOpenSystemSettings ?? true)
+        })
+        setIsHotspotOpen(true)
+        return
+      }
+      setIsHostHotspotActive(true)
+      setHotspotModalBanner(
+        res.inviteError || res.warning
+          ? {
+              warning: [res.warning, res.inviteError].filter(Boolean).join('；'),
+              canOpenSettings: Boolean(res.canOpenSystemSettings)
+            }
+          : null
+      )
+      setIsHotspotOpen(true)
+    } catch (err: any) {
+      setHotspotModalBanner({
+        error: err?.message || '发起热点直连失败',
+        canOpenSettings: true
+      })
+      setIsHotspotOpen(true)
+    }
+  }
+
+  const handleAcceptHotspotInvite = async () => {
+    if (!incomingHotspotInvite || isSwitchingHotspot) return
+    setIsSwitchingHotspot(true)
+    setHotspotInviteError('')
+    try {
+      const res = await window.electronAPI.acceptHotspotInvite({
+        ssid: incomingHotspotInvite.ssid,
+        password: incomingHotspotInvite.password,
+        hostIp: incomingHotspotInvite.hostIp
+      })
+      if (res?.success) {
+        setIncomingHotspotInvite(null)
+      } else {
+        setHotspotInviteError(res?.error || '连接热点失败')
+      }
+    } catch (err: any) {
+      setHotspotInviteError(err?.message || '连接热点失败')
+    } finally {
+      setIsSwitchingHotspot(false)
+    }
+  }
+
+  const handleRestoreWifi = async () => {
+    setRestoreWifiPrompt(null)
+    const res = await window.electronAPI.restorePreviousWifi()
+    if (!res?.success && res?.error) {
+      alert(res.error)
+    }
+  }
+
+  const handleAllowFirewall = async () => {
+    if (isFirewallBusy) return
+    setIsFirewallBusy(true)
+    try {
+      const res = await window.electronAPI.allowHotspotFirewall()
+      setFirewallAllowed(Boolean(res?.allowed))
+      if (!res?.success && res?.error) {
+        alert(res.error)
+      }
+    } finally {
+      setIsFirewallBusy(false)
+    }
+  }
+
   const hasActiveTransfer = !!(transferState && (transferState.status === 'sending' || transferState.status === 'receiving' || transferState.status === 'paused'))
+  const isHotspotSubnet = myIp.startsWith('192.168.137.')
+  const isHotspotModeActive = isHostHotspotActive || clientHotspotState.isClientOnHotspot || isHotspotSubnet
 
   return (
     <div className={`relative w-screen h-screen overflow-hidden flex justify-center items-center bg-transparent p-2 font-sans select-none ${theme === 'dark' ? 'theme-dark' : 'theme-light'}`}>
@@ -591,6 +765,12 @@ export default function App() {
             myIp={myIp}
             hasActiveTransfer={hasActiveTransfer}
             onOpenWebShare={() => setIsWebShareOpen(true)}
+            onOpenHotspot={() => {
+              setHotspotModalBanner(null)
+              setIsHotspotOpen(true)
+            }}
+            isHotspotActive={isHotspotModeActive}
+            theme={theme}
             language={language}
           />
 
@@ -603,7 +783,11 @@ export default function App() {
                 devices={devices} 
                 onSelectDevice={handleSelectDevice} 
                 onDirectConnect={handleDirectConnect} 
-                onSpeedTest={handleStartSpeedTest} 
+                onSpeedTest={handleStartSpeedTest}
+                onHotspotInvite={handleHotspotInvitePeer}
+                isHotspotSubnet={isHotspotSubnet}
+                isClientOnHotspot={clientHotspotState.isClientOnHotspot}
+                onRestoreWifi={handleRestoreWifi}
                 theme={theme}
                 language={language}
               />
@@ -934,6 +1118,33 @@ export default function App() {
                         {t('settingsChange', language)}
                       </button>
                     </div>
+
+                    <div className="flex justify-between items-center bg-white/5 border border-white/5 p-4 rounded-xl gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {firewallAllowed
+                          ? <ShieldCheck className={`w-5 h-5 shrink-0 ${theme === 'light' ? 'text-emerald-600' : 'text-emerald-400'}`} />
+                          : <ShieldAlert className={`w-5 h-5 shrink-0 ${theme === 'light' ? 'text-amber-600' : 'text-amber-400'}`} />}
+                        <div className="min-w-0">
+                          <span className="text-[11px] text-white/40 uppercase block">{t('settingsFirewall', language)}</span>
+                          <span className={`text-xs font-semibold mt-0.5 block truncate ${
+                            firewallAllowed
+                              ? (theme === 'light' ? 'text-emerald-700' : 'text-emerald-400')
+                              : (theme === 'light' ? 'text-amber-700' : 'text-amber-300')
+                          }`}>
+                            {firewallAllowed ? t('settingsFirewallAllowed', language) : t('settingsFirewallNotAllowed', language)}
+                          </span>
+                        </div>
+                      </div>
+                      {!firewallAllowed && (
+                        <button
+                          onClick={handleAllowFirewall}
+                          disabled={isFirewallBusy}
+                          className="bg-amber-600 hover:bg-amber-500 active:scale-95 text-xs text-white font-semibold px-4 py-2 rounded-lg transition-all shrink-0 disabled:opacity-50 shadow-sm"
+                        >
+                          {t('settingsFirewallAllowBtn', language)}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1035,6 +1246,154 @@ export default function App() {
           }}
           language={language}
         />
+
+        {/* 5GHz Hotspot Direct Modal */}
+        <HotspotModal
+          isOpen={isHotspotOpen}
+          onClose={() => {
+            setIsHotspotOpen(false)
+            setHotspotModalBanner(null)
+          }}
+          theme={theme}
+          language={language}
+          initialError={hotspotModalBanner?.error}
+          initialWarning={hotspotModalBanner?.warning}
+          initialCanOpenSettings={hotspotModalBanner?.canOpenSettings}
+          onStateUpdated={async () => {
+            try {
+              const [status, fw] = await Promise.all([
+                window.electronAPI.getHotspotStatus(),
+                window.electronAPI.checkFirewallRule()
+              ])
+              if (status) {
+                setIsHostHotspotActive(Boolean(status.isRunning))
+                if (status.clientState) setClientHotspotState(status.clientState)
+              }
+              if (fw) setFirewallAllowed(Boolean(fw.allowed))
+            } catch {}
+          }}
+        />
+
+        {/* Incoming Hotspot Direct Invite Modal (Double Confirmation) */}
+        {incomingHotspotInvite && (
+          <div
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            className={`fixed inset-0 flex items-center justify-center z-50 p-4 select-none titlebar-no-drag transition-colors duration-200 ${
+              theme === 'dark' ? 'bg-black/60' : 'bg-slate-900/30'
+            } backdrop-blur-md`}
+          >
+            <div
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+              className={`rounded-3xl p-6 w-full max-w-sm flex flex-col items-center text-center shadow-2xl relative overflow-hidden border titlebar-no-drag transition-colors duration-200 animate-in fade-in zoom-in-95 ${
+                theme === 'dark' ? 'bg-[#1e293b] border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center mb-4">
+                <Zap className="w-7 h-7" />
+              </div>
+              <h3 className={`font-bold text-lg mb-1.5 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                {t('hotspotInviteTitle', language)}
+              </h3>
+              <p className={`text-xs mb-3 leading-relaxed ${theme === 'dark' ? 'text-white/70' : 'text-slate-600'}`}>
+                <span className="font-bold text-sky-500">{incomingHotspotInvite.senderName}</span> {t('hotspotInviteDesc', language)}
+              </p>
+              <div className={`w-full rounded-2xl p-3 mb-3 text-left text-xs border space-y-1 ${
+                theme === 'dark' ? 'bg-white/5 border-white/10 text-white/80' : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}>
+                <div className="flex justify-between">
+                  <span className="opacity-60">{t('hotspotSsidLabel', language)}</span>
+                  <span className="font-mono font-bold">{incomingHotspotInvite.ssid}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="opacity-60">{t('hotspotHostIpLabel', language)}</span>
+                  <span className="font-mono">{incomingHotspotInvite.hostIp} · {incomingHotspotInvite.band}</span>
+                </div>
+              </div>
+              <p className={`text-[11px] mb-4 ${theme === 'dark' ? 'text-emerald-400/90' : 'text-emerald-700'}`}>
+                {t('hotspotInviteAutoRestore', language)}
+              </p>
+
+              {isSwitchingHotspot && (
+                <p className={`text-xs animate-pulse font-medium mb-4 ${theme === 'light' ? 'text-sky-700' : 'text-sky-400'}`}>
+                  {t('hotspotInviteSwitching', language)}
+                </p>
+              )}
+
+              {hotspotInviteError && (
+                <p className={`text-xs mb-4 ${theme === 'light' ? 'text-red-600' : 'text-red-400'}`}>{hotspotInviteError}</p>
+              )}
+
+              <div className="flex gap-3 w-full">
+                <button
+                  onClick={() => setIncomingHotspotInvite(null)}
+                  disabled={isSwitchingHotspot}
+                  className={`flex-1 py-2.5 rounded-xl text-xs font-semibold border transition-all disabled:opacity-50 ${
+                    theme === 'dark'
+                      ? 'bg-white/5 hover:bg-white/10 border-white/10 text-white/80'
+                      : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  {t('hotspotInviteDecline', language)}
+                </button>
+                <button
+                  onClick={handleAcceptHotspotInvite}
+                  disabled={isSwitchingHotspot}
+                  className="flex-1 py-2.5 rounded-xl bg-gradient-to-tr from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 active:scale-95 text-white text-xs font-semibold shadow-lg shadow-amber-500/25 transition-all disabled:opacity-50"
+                >
+                  {t('hotspotInviteAccept', language)}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Post-Transfer Restore Original Wi-Fi Prompt */}
+        {restoreWifiPrompt && (
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setRestoreWifiPrompt(null)
+            }}
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            className={`fixed inset-0 flex items-center justify-center z-50 p-4 select-none titlebar-no-drag transition-colors duration-200 ${
+              theme === 'dark' ? 'bg-black/60' : 'bg-slate-900/30'
+            } backdrop-blur-md`}
+          >
+            <div
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+              className={`rounded-3xl p-6 w-full max-w-sm flex flex-col items-center text-center shadow-2xl relative overflow-hidden border titlebar-no-drag transition-colors duration-200 animate-in fade-in zoom-in-95 ${
+                theme === 'dark' ? 'bg-[#1e293b] border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 flex items-center justify-center mb-4">
+                <RotateCcw className="w-7 h-7" />
+              </div>
+              <h3 className={`font-bold text-base mb-2 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                {t('hotspotRestoreBtn', language)}
+              </h3>
+              <p className={`text-xs mb-6 leading-relaxed ${theme === 'dark' ? 'text-white/70' : 'text-slate-600'}`}>
+                {t('hotspotRestorePrompt', language, { wifi: restoreWifiPrompt })}
+              </p>
+              <div className="flex gap-3 w-full">
+                <button
+                  onClick={() => setRestoreWifiPrompt(null)}
+                  className={`flex-1 py-2.5 rounded-xl text-xs font-semibold border transition-all ${
+                    theme === 'dark'
+                      ? 'bg-white/5 hover:bg-white/10 border-white/10 text-white/80'
+                      : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  {t('cancelBack', language)}
+                </button>
+                <button
+                  onClick={handleRestoreWifi}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-semibold shadow-lg shadow-emerald-500/25 transition-all"
+                >
+                  {t('hotspotRestoreBtn', language)}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Speedtest Dashboard Modal (Adaptive Light/Dark Theme, No Spin Circle, Big Rolling Mbps) */}
         {speedTestState && (

@@ -26,6 +26,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   toggleWebServer: (enable: boolean) => ipcRenderer.invoke('toggle-web-server', enable),
   shareFileToWeb: (filePath: string) => ipcRenderer.invoke('share-file-to-web', filePath),
   startSpeedTest: (targetIp: string) => ipcRenderer.invoke('start-speed-test', { targetIp }),
+  getWifiInfo: () => ipcRenderer.invoke('get-wifi-info'),
+  getHotspotStatus: () => ipcRenderer.invoke('get-hotspot-status'),
+  startHotspot: (options?: { useEphemeralPassword?: boolean }) => ipcRenderer.invoke('start-hotspot', options),
+  stopHotspot: () => ipcRenderer.invoke('stop-hotspot'),
+  invitePeerHotspot: (targetIp: string, useEphemeralPassword?: boolean) =>
+    ipcRenderer.invoke('invite-peer-hotspot', { targetIp, useEphemeralPassword }),
+  acceptHotspotInvite: (payload: { ssid: string; password: string; hostIp: string }) =>
+    ipcRenderer.invoke('accept-hotspot-invite', payload),
+  restorePreviousWifi: () => ipcRenderer.invoke('restore-previous-wifi'),
+  checkFirewallRule: () => ipcRenderer.invoke('check-firewall-rule'),
+  allowHotspotFirewall: () => ipcRenderer.invoke('allow-hotspot-firewall'),
+  openHotspotSettings: () => ipcRenderer.invoke('open-hotspot-settings'),
   
   onDeviceListUpdate: (callback: (devices: any[]) => void) => {
     const subscription = (_event: any, value: any[]) => callback(value)
@@ -53,6 +65,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('confirm-app-close', subscription)
     return () => {
       ipcRenderer.off('confirm-app-close', subscription)
+    }
+  },
+  onHotspotInvite: (callback: (data: any) => void) => {
+    const subscription = (_event: any, value: any) => callback(value)
+    ipcRenderer.on('hotspot-invite-received', subscription)
+    return () => {
+      ipcRenderer.off('hotspot-invite-received', subscription)
+    }
+  },
+  onHotspotStateChange: (callback: (data: any) => void) => {
+    const subscription = (_event: any, value: any) => callback(value)
+    ipcRenderer.on('hotspot-state-changed', subscription)
+    return () => {
+      ipcRenderer.off('hotspot-state-changed', subscription)
+    }
+  },
+  onLocalIpChanged: (callback: (ip: string) => void) => {
+    const subscription = (_event: any, value: string) => callback(value)
+    ipcRenderer.on('local-ip-changed', subscription)
+    return () => {
+      ipcRenderer.off('local-ip-changed', subscription)
     }
   }
 })

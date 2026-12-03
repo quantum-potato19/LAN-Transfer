@@ -221,7 +221,7 @@ export function WebShareModal({
                   <span className={`text-xs font-medium ${isLight ? 'text-amber-800' : 'text-amber-300'}`}>
                     {t('webSharePinNotice', language)}
                   </span>
-                  <span className="text-base font-extrabold font-mono tracking-widest text-amber-500">
+                  <span className={`text-base font-extrabold font-mono tracking-widest ${isLight ? 'text-amber-700' : 'text-amber-400'}`}>
                     {serverStatus.pin}
                   </span>
                 </div>
@@ -281,7 +281,7 @@ export function WebShareModal({
             </div>
           ) : (
             <div className="flex flex-col items-center">
-              <div className={`text-center py-6 text-xs ${isLight ? 'text-slate-400' : 'text-slate-500'}`}>
+              <div className={`text-center py-6 text-xs ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
                 {t('webShareStartNotice', language)}
               </div>
               <button

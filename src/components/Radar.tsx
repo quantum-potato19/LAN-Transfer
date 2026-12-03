@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Laptop, Search, Smartphone } from 'lucide-react'
+import { Laptop, Search, Smartphone, Zap, RotateCcw } from 'lucide-react'
 import { ShibaAvatar } from './ShibaAvatar'
 import { Language, t } from '../locales/i18n'
 
@@ -17,6 +17,10 @@ interface RadarProps {
   onSelectDevice: (device: Device) => void
   onDirectConnect?: (ip: string) => void
   onSpeedTest: (ip: string) => void
+  onHotspotInvite?: (device: Device) => void
+  isHotspotSubnet?: boolean
+  isClientOnHotspot?: boolean
+  onRestoreWifi?: () => void
   theme?: 'dark' | 'light'
   language?: Language
 }
@@ -25,7 +29,11 @@ export const Radar: React.FC<RadarProps> = ({
   devices, 
   onSelectDevice, 
   onDirectConnect, 
-  onSpeedTest, 
+  onSpeedTest,
+  onHotspotInvite,
+  isHotspotSubnet = false,
+  isClientOnHotspot = false,
+  onRestoreWifi,
   theme = 'dark',
   language = 'en'
 }) => {
@@ -52,14 +60,38 @@ export const Radar: React.FC<RadarProps> = ({
       {/* Search Header Info */}
       <div 
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className={`titlebar-no-drag absolute top-8 left-10 flex items-center gap-2 px-4 py-2 rounded-full backdrop-blur-md border ${
+        className="titlebar-no-drag absolute top-8 left-10 right-10 flex items-center justify-between gap-2 pointer-events-none"
+      >
+        <div className={`pointer-events-auto flex items-center gap-2 px-4 py-2 rounded-full backdrop-blur-md border ${
           isLight 
             ? 'bg-slate-900/5 border-slate-200 text-slate-700 shadow-sm' 
             : 'bg-white/5 border-white/10 text-white/80'
-        }`}
-      >
-        <Search className={`w-4 h-4 animate-pulse ${isLight ? 'text-blue-600' : 'text-white/60'}`} />
-        <span className="text-xs font-medium">{t('scanning', language)}</span>
+        }`}>
+          <Search className={`w-4 h-4 animate-pulse ${isLight ? 'text-blue-600' : 'text-white/60'}`} />
+          <span className="text-xs font-medium">{t('scanning', language)}</span>
+        </div>
+
+        {isHotspotSubnet && (
+          <div className="pointer-events-auto flex items-center gap-2">
+            <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border backdrop-blur-md ${
+              isLight
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+            }`}>
+              <Zap className="w-3.5 h-3.5 text-emerald-500" />
+              <span>{t('hotspotModeActive', language)}</span>
+            </div>
+            {isClientOnHotspot && onRestoreWifi && (
+              <button
+                onClick={onRestoreWifi}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white shadow-sm transition active:scale-95"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{t('restoreWifi', language)}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Radar Animation Rings */}
@@ -144,6 +176,19 @@ export const Radar: React.FC<RadarProps> = ({
                   {t('speedTest', language)}
                 </button>
               </div>
+              {!device.isMobile && !isHotspotSubnet && onHotspotInvite && (
+                <button
+                  onClick={() => onHotspotInvite(device)}
+                  className={`mt-2 w-full text-[11px] py-1.5 px-2 rounded-lg transition-all font-semibold cursor-pointer border flex items-center justify-center gap-1 ${
+                    isLight
+                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'
+                      : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30'
+                  }`}
+                >
+                  <Zap className="w-3 h-3" />
+                  <span>{t('directBoost', language)}</span>
+                </button>
+              )}
             </div>
           )
         })}
@@ -152,7 +197,7 @@ export const Radar: React.FC<RadarProps> = ({
       {/* Empty State */}
       {devices.length === 0 && (
         <div className={`text-center max-w-xs mt-20 select-none pointer-events-none ${
-          isLight ? 'text-slate-400' : 'text-white/40'
+          isLight ? 'text-slate-500' : 'text-white/40'
         }`}>
           <p className="text-sm font-medium">{t('noDevices', language)}</p>
           <p className="text-xs mt-1">{t('noDevicesSub', language)}</p>

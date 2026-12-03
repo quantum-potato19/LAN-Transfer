@@ -8,6 +8,7 @@ export const translations = {
     history: 'History',
     settings: 'Settings',
     mobileShare: 'Mobile Web Share',
+    hotspotDirect: '5GHz Hotspot Direct',
     windowsClient: 'Windows Client',
 
     // Radar
@@ -16,6 +17,9 @@ export const translations = {
     noDevicesSub: 'Open LAN Transfer on other devices to connect',
     sendFile: 'Send Files',
     speedTest: 'Speed Test',
+    directBoost: '⚡ Hotspot Direct',
+    hotspotModeActive: '5GHz Direct Link Active',
+    restoreWifi: 'Restore Original Wi-Fi',
     directIpPlaceholder: 'Enter LAN IP to connect (e.g. 192.168.0.6)',
     directConnect: 'Direct Connect',
     invalidIpAlert: 'Please enter a valid IPv4 address (e.g. 192.168.1.100)',
@@ -86,6 +90,10 @@ export const translations = {
     settingsLocalIp: 'Local LAN IP',
     settingsSaveDir: 'Default Download Directory',
     settingsChange: 'Change',
+    settingsFirewall: 'Hotspot Direct Firewall Rule',
+    settingsFirewallAllowed: 'Allowed (Private + Public · Ports 12138/12139)',
+    settingsFirewallNotAllowed: 'Not configured (Public hotspot network may block discovery)',
+    settingsFirewallAllowBtn: 'Allow Hotspot Ports',
 
     // Incoming Transfer Modal
     incomingTitle: 'Incoming Transfer Request',
@@ -140,7 +148,35 @@ export const translations = {
     webSharePushFiles: 'Push Files to Mobile Download Area',
     webSharePushedSuccess: 'Added to mobile download section!',
     webShareClose: 'Close Window',
-    webShareStartNotice: 'Click button above to start service and display QR code'
+    webShareStartNotice: 'Click button above to start service and display QR code',
+
+    // Hotspot Direct Modal & Invite
+    hotspotTitle: '5GHz Hotspot Direct Link',
+    hotspotSub: 'Bypass router double-hop Wi-Fi overhead',
+    hotspotCurrentWifi: 'Current Wi-Fi Link',
+    hotspotControlTitle: 'Windows 5GHz Mobile Hotspot',
+    hotspotRunning: 'Active · Direct Link Ready',
+    hotspotStopped: 'Stopped',
+    hotspotStartBtn: 'Start 5GHz Hotspot',
+    hotspotStopBtn: 'Stop Hotspot',
+    hotspotStarting: 'Starting...',
+    hotspotEphemeralPass: 'Use one-time random 8-char password (unchecked = keep system password)',
+    hotspotSsidLabel: 'Hotspot Name (SSID)',
+    hotspotPassLabel: 'Password',
+    hotspotHostIpLabel: 'Direct Host IP',
+    hotspotClientsLabel: 'Connected Devices',
+    hotspotQrNotice: 'Scan with phone camera or connect another PC to join directly',
+    hotspotOpenSystemSettings: 'Open System Hotspot Settings',
+    hotspotClientConnectedBanner: 'Connected to Host 5GHz Hotspot',
+    hotspotPreviousWifiLabel: 'Saved Original Wi-Fi',
+    hotspotRestoreBtn: 'Restore Original Wi-Fi',
+    hotspotInviteTitle: '5GHz Hotspot Direct Invitation',
+    hotspotInviteDesc: 'invites you to switch directly to its 5GHz hotspot to eliminate router double-hop bottleneck.',
+    hotspotInviteAutoRestore: 'Your current Wi-Fi will be saved and automatically restored on failure or when finished.',
+    hotspotInviteSwitching: 'Switching to 5GHz hotspot & verifying connection...',
+    hotspotInviteDecline: 'Decline',
+    hotspotInviteAccept: 'Switch & Connect',
+    hotspotRestorePrompt: 'Transfer complete! Would you like to switch back to your original Wi-Fi ({wifi})?'
   },
 
   zh: {
@@ -150,6 +186,7 @@ export const translations = {
     history: '传输历史',
     settings: '系统设置',
     mobileShare: '手机扫码互传',
+    hotspotDirect: '5GHz 热点直连',
     windowsClient: 'Windows 客户端',
 
     // Radar
@@ -158,6 +195,9 @@ export const translations = {
     noDevicesSub: '在其他电脑或手机上打开本应用即可自动连入',
     sendFile: '发送文件',
     speedTest: '🚀 测速',
+    directBoost: '⚡ 热点直连加速',
+    hotspotModeActive: '5GHz 热点直连模式',
+    restoreWifi: '切回原 Wi-Fi',
     directIpPlaceholder: '输入局域网 IP 直连 (例: 192.168.0.6)',
     directConnect: '直接连接',
     invalidIpAlert: '请输入有效的 IPv4 地址 (例如: 192.168.1.100)',
@@ -228,6 +268,10 @@ export const translations = {
     settingsLocalIp: '本机局域网 IP',
     settingsSaveDir: '默认接收文件夹',
     settingsChange: '更改',
+    settingsFirewall: '热点直连防火墙放行',
+    settingsFirewallAllowed: '已放行 (专用 + 公用网络 · 12138/12139)',
+    settingsFirewallNotAllowed: '未配置 (连入热点后可能被公用防火墙拦截)',
+    settingsFirewallAllowBtn: '一键放行端口',
 
     // Incoming Transfer Modal
     incomingTitle: '文件接收请求',
@@ -282,7 +326,35 @@ export const translations = {
     webSharePushFiles: '推送文件到手机网页下载区',
     webSharePushedSuccess: '已添加到手机网页下载区！',
     webShareClose: '关闭窗口',
-    webShareStartNotice: '点击上方按钮开启服务，即可展示二维码'
+    webShareStartNotice: '点击上方按钮开启服务，即可展示二维码',
+
+    // Hotspot Direct Modal & Invite
+    hotspotTitle: '5GHz 热点直连加速',
+    hotspotSub: '绕过路由器双跳中转，物理直连跑满无线带宽',
+    hotspotCurrentWifi: '当前 Wi-Fi 链路状态',
+    hotspotControlTitle: 'Windows 5GHz 移动热点',
+    hotspotRunning: '运行中 · 已就绪等待直连',
+    hotspotStopped: '未开启',
+    hotspotStartBtn: '开启 5GHz 热点',
+    hotspotStopBtn: '关闭热点',
+    hotspotStarting: '正在启动...',
+    hotspotEphemeralPass: '使用一次性随机 8 位密码 (不勾选则沿用系统热点密码)',
+    hotspotSsidLabel: '热点名称 (SSID)',
+    hotspotPassLabel: '热点密码',
+    hotspotHostIpLabel: '直连宿主 IP',
+    hotspotClientsLabel: '已连入设备数',
+    hotspotQrNotice: '手机或新电脑扫码即可直接连入该 5GHz 热点',
+    hotspotOpenSystemSettings: '打开系统热点设置',
+    hotspotClientConnectedBanner: '当前已直连至宿主 5GHz 热点',
+    hotspotPreviousWifiLabel: '已记录原 Wi-Fi',
+    hotspotRestoreBtn: '一键切回原 Wi-Fi',
+    hotspotInviteTitle: '收到 5GHz 热点直连邀请',
+    hotspotInviteDesc: '邀请您直连其 5GHz 移动热点，消除路由器中转双跳瓶颈。',
+    hotspotInviteAutoRestore: '切网前已保存原 Wi-Fi，连接超时或传完后可自动无感切回。',
+    hotspotInviteSwitching: '正在切换至 5GHz 热点并验证连接...',
+    hotspotInviteDecline: '暂不切换',
+    hotspotInviteAccept: '同意并自动切网',
+    hotspotRestorePrompt: '文件已传输完成！是否立即自动切回原 Wi-Fi ({wifi})？'
   }
 }
 
