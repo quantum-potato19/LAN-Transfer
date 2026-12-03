@@ -17,7 +17,7 @@
   </a>
 </p>
 
-**LAN Transfer** is a modern, high-performance local area network file-sharing desktop application built with **Electron 30, React 18, TypeScript, Vite, and Tailwind CSS**. Engineered for multi-gigabit wire speeds, it enables peer-to-peer sharing across PC clients and allows **mobile devices to send and receive files instantly via standard web browsers by scanning a QR code**—no mobile app installation required.
+**LAN Transfer** is a high-performance local area network file-sharing desktop application built with **Electron 30, React 18, TypeScript, Vite, and Tailwind CSS**. Engineered with **4-stream parallel TCP**, **one-click 5GHz Hotspot Direct-Connect**, and **4-way concurrent mobile browser chunked uploads**, it eliminates router double-hop wireless bottlenecks and enables zero-install cross-device transfers at full LAN / Wi-Fi 6 speeds.
 
 ---
 
@@ -29,28 +29,39 @@
 
 ---
 
+## What's New in v1.2.1
+
+- **⚡ 5GHz Hotspot Direct-Connect**: One-click Windows 5GHz Mobile Hotspot pairing via WinRT (`NetworkOperatorTetheringManager`) to bypass router double-hop contention (boosting pure-wireless transfers from ~20 MB/s to 45 MB/s+).
+- **🔀 4-Stream Parallel TCP (Protocol v2)**: Files `>= 16MB` automatically split across 4 concurrent TCP sockets with 512KB/4MB pipeline buffer tuning, async `.part` commits, and automatic pausing of background subnet scans during active transfers.
+- **📱 4-Way Concurrent Mobile Uploads & HTTP Range**: Mobile web uploads `>= 8MB` run 4 concurrent chunked `PUT` streams with retry & cancellation support; downloads support HTTP `206 Partial Content` Range requests.
+- **🛡️ Virtual/TUN NIC Resilience & Firewall Helper**: Automatically filters Clash/Mihomo TUN, WSL, and `vEthernet` adapters when reading Wi-Fi state or launching hotspots, plus one-click `Private + Public` firewall port allow rules.
+- **🎨 Light Mode Contrast Calibration**: Fixed faint labels, amber/orange status tags, and gradient button readability in Light Mode.
+
+---
+
 ## Key Features & Architecture
 
-### ⚡ 1. Saturated Bandwidth & Industrial Reliability
-- **Raw TCP Socket Streaming**: Direct point-to-point TCP socket architecture with custom streaming serialization, bypassing HTTP chunk overhead and saturating Gigabit / 2.5G / Wi-Fi 6 bandwidth (up to 120MB/s+).
-- **Adaptive HDD Write Rate-Smoothing**: Intelligent I/O backpressure queue regulates disk write frequency when receiving massive 20GB+ files on mechanical drives (HDD), preventing OS dirty-page cache saturation and UI freezes.
-- **In-Flight `.part` Isolation & Atomic Commit**: Active transfers stream directly into temporary `.part` files. Upon 100% completion and length verification, files are atomically renamed to destination paths. Incomplete or aborted files are instantly purged to prevent disk clutter.
-- **Single Instance & Port Guard**: Implements `app.requestSingleInstanceLock()` to guarantee exclusive ownership of communication ports `12138` and `12139`, seamlessly focusing the existing window if a duplicate instance is launched.
-- **Active Transfer Exit Protection**: Intercepts accidental window closure during active transfers, prompting a double-confirmation modal to protect in-flight data.
+### ⚡ 1. 4-Stream Parallel Bandwidth & Industrial Reliability
+- **Protocol v2 Parallel TCP Streaming**: Backward-compatible streaming protocol automatically shards files `>= 16MB` across 4 parallel TCP sockets (`512KB` read prefetch + `4MB` socket buffer), eliminating single-stream BDP/packet-loss stalls and stop-and-wait sawtooths.
+- **Background Scan Suspension**: Automatically pauses the 20-second `/24` subnet scan while transfers are active so ARP/SYN probes never interrupt Wi-Fi 6 A-MPDU aggregation.
+- **Adaptive HDD Write Rate-Smoothing**: Intelligent I/O backpressure queue (`48MB` fast / `16MB` slow thresholds) regulates disk flush pace on mechanical drives without collapsing the TCP window.
+- **In-Flight `.part` Isolation & Atomic Rename**: Streams into pre-allocated `.part` files, asynchronously commits with `fs.promises.rename` upon completion, and purges fragments immediately on abort.
+- **Single Instance & Exit Protection**: Enforces `app.requestSingleInstanceLock()` for exclusive ownership of ports `12138` / `12139` and guards against accidental closure mid-transfer.
 
-### 📱 2. Zero-Install Mobile Web Sharing
-- **Browser-Based Quick Share**: Built-in zero-dependency HTTP & WebSocket server. Mobile devices on the same Wi-Fi scan an on-screen QR code to instantly exchange files with PCs or other phones.
-- **Dual-Layer Anti-Suspension Wake-Lock**: Integrates the W3C Screen Wake Lock API alongside a zero-overhead fallback (1fps memory micro-video loop + 44-byte RFC silent WAV audio stream), preventing Android/iOS browser engines from throttling or freezing background uploads.
-- **Live Mobile Perception Badge**: Real-time perception and visual pulsing badge inside the Web Share modal when a mobile device connects, with one-click direct push.
+### 📡 2. One-Click 5GHz Hotspot Direct-Connect
+- **Eliminate Router Double-Hop Overhead**: Uses Windows WinRT to lock and start a 5GHz Mobile Hotspot (with optional 8-character ephemeral password or existing system credentials) and generates a scannable `WIFI:` QR code for phones and laptops.
+- **Point-to-Point Invite & Auto-Rollback**: Sends encrypted/confirmed hotspot invites directly to a peer PC; the receiver records its original Wi-Fi profile, switches to the host's 5GHz hotspot, automatically rolls back within 15 seconds if connection fails, and prompts one-click restore once done.
+- **Physical WLAN Priority & Fallbacks**: Ignores virtual/TUN adapters (`Mihomo`, `Clash`, `vEthernet`, `WSL`), checks `2.4GHz` vs `5GHz` band pre-launch, surfaces clean diagnostics with direct `ms-settings:network-mobilehotspot` fallback, and includes a one-click `Private + Public` firewall helper.
 
-### 🚀 3. Zero-Disk I/O Network Benchmark
-- **Pure Memory Throughput Diagnostics**: Measure raw physical LAN throughput to any target PC or mobile phone using reusable memory buffers without writing bytes to disk.
-- **Bottleneck Troubleshooting**: Automatically diagnoses bandwidth degradation, identifying common bottlenecks such as active VPN/proxy tunnel interception or 2.4GHz vs 5GHz Wi-Fi mismatch.
+### 📱 3. Zero-Install Mobile Web Sharing
+- **4-Way Concurrent Chunked Web Engine**: Built-in zero-dependency HTTP & SSE server (`12139`) with 4-digit PIN pairing, 4-stream parallel `PUT` chunk uploads (`/api/upload/init|chunk|complete`), and HTTP `Range` (`206`) downloads.
+- **Dual-Layer Anti-Suspension Wake-Lock**: Combines W3C Screen Wake Lock API with a 1fps canvas video + silent WAV fallback so Android/iOS browsers stay awake during large uploads.
+- **Live Mobile Perception Badge**: Real-time pulsing status badge inside the Web Share modal with instant desktop-to-mobile push.
 
-### 🔍 4. Radar Device Discovery & Fluid UI
-- **Zero-Config Radar Scanner**: Seamless device perception combining UDP multicast discovery and subnet port scans, rendered on an interactive visual radar.
-- **iOS-Inspired Dynamic Island**: Floating status pill at the top of the interface displaying real-time speed, progress, remaining time, and controls to pause, resume, or abort transfers.
-- **Dual Liquid Glass Themes**: High-contrast, meticulously calibrated Dark and Light glassmorphism themes with customizable Shiba Inu avatar accessories.
+### 🚀 4. Zero-Disk I/O Benchmark & Radar UI
+- **4-Stream Memory Throughput Diagnostics**: Measures pure LAN bandwidth using reusable memory buffers without touching disk, identifying proxy TUN throttling or `2.4GHz` downgrades.
+- **Instant Hotspot & LAN Discovery**: Combines mDNS (`bonjour-service`), ARP hotspot peer lookup, and subnet scanning for sub-second `192.168.137.x` pairing.
+- **Dynamic Island & Calibrated Dual Themes**: Floating status pill with real-time speed, ETA, pause/resume/abort controls, and high-contrast Light & Dark glassmorphism themes.
 
 ---
 
@@ -65,27 +76,28 @@ Pre-built Windows binaries are distributed via **GitHub Releases** (binary packa
 1. Visit the [**GitHub Releases**](https://github.com/quantum-potato19/LAN-Transfer/releases) page and download `LAN Transfer_Setup_*.exe`.
 2. Double-click `LAN Transfer_Setup_1.2.1.exe` to run the setup wizard and choose your installation directory.
 3. Launch **LAN Transfer** from the desktop shortcut.
-4. For mobile web sharing, click **“手机扫码互传” (Mobile Web Share)** on the sidebar to display the pairing QR code.
+4. For pure-wireless PC-to-PC transfers, click **“⚡ Hotspot Direct”** on a peer card to bypass router double-hop slowdown; for mobile sharing, click **“Mobile Web Share”** on the sidebar.
 
 ---
 
 ## Network & Firewall Troubleshooting
 
-If devices cannot discover each other or transfers fail to establish, check the following Windows network configurations:
+If devices cannot discover each other or wireless speed plateaus around 20 MB/s, check the following:
 
-### 1. Set Network Profile to "Private"
-Windows blocks incoming LAN connections by default when configured as a "Public" network.
-- **Fix**: Click Network Icon in system tray -> Properties -> Change Network Profile from **Public** to **Private**.
+### 1. Dual-Wireless Router Double-Hop Bottleneck (~20 MB/s)
+When both PCs connect to the same router over Wi-Fi, traffic crosses the air twice (router relay half-duplex contention).
+- **Fix**: Click **“⚡ Hotspot Direct”** on the target PC (prefer the host with the stronger 5GHz Wi-Fi adapter) to establish a direct `192.168.137.x` 5GHz link without router relay.
 
-### 2. Antivirus & Third-Party Firewalls (Huorong, 360, Windows Defender)
-- **Fix**: Add `LAN Transfer.exe` or TCP/UDP ports `12138` and `12139` to your firewall's trusted whitelist.
+### 2. Firewall Blocking on Hotspot (`Public` Network Profile)
+Windows classifies newly joined hotspots (`192.168.137.x`) as **Public** networks by default and blocks incoming discovery/transfer ports.
+- **Fix**: Click **“Allow Hotspot Ports”** inside **Settings** or the **5GHz Hotspot Direct** modal (or set the network profile to **Private**).
 
-### 3. Administrator Port Command
-If your firewall rules are managed by your organization:
-1. Open `cmd` as Administrator.
-2. Run:
+### 3. Antivirus, Proxy TUN & Administrator Port Command
+1. Add `LAN Transfer.exe` or TCP `12138,12139` / UDP `5353` to your security software whitelist (e.g., Huorong, 360, Windows Defender).
+2. Bypass LAN subnets (`192.168.0.0/16`) in VPN/proxy TUN clients (Clash/Mihomo/v2ray/Sing-box).
+3. Or run in Administrator `cmd`:
    ```cmd
-   netsh advfirewall firewall add rule name="LAN-Transfer-TCP" dir=in action=allow protocol=TCP localport=12138,12139 program="%LocalAppData%\Programs\LAN Transfer\LAN Transfer.exe"
+   netsh advfirewall firewall add rule name="LAN-Transfer-Hotspot" dir=in action=allow protocol=TCP localport=12138,12139 profile=private,public
    ```
 
 ---
@@ -115,55 +127,63 @@ This project comes with an automated GitHub Actions CI/CD workflow (`.github/wor
 
 # 🚀 LAN Transfer - 极速局域网文件传输工具 (中文说明)
 
-**LAN Transfer** 是一款基于 **Electron 30 + React 18 + TypeScript + Vite + Tailwind CSS** 构建的高性能局域网文件传输工具。支持 PC 客户端间物理满速 P2P 文件互传，并支持**手机免安装 APP 扫码一键互传**，在局域网内实现零配置、多端全平台的文件传输体验。
+**LAN Transfer** 是一款基于 **Electron 30 + React 18 + TypeScript + Vite + Tailwind CSS** 构建的高性能局域网文件传输工具。内置 **4 路并发 TCP 引擎**、**Windows 一键 5GHz 热点直连** 与 **手机免装 APP 4 路分片互传**，彻底绕过路由器双跳无线损耗，实现零配置、多端全平台高速直传。
+
+---
+
+## v1.2.1 核心更新亮点
+
+- **⚡ 一键 5GHz 热点直连加速**：基于 Windows WinRT 原生调度 5GHz 移动热点，绕过路由器无线双跳竞争，纯无线场景实测速率从 ~20 MB/s 跃升至 **45 MB/s+**。
+- **🔀 4 路并发分片 TCP（Protocol v2）**：`>= 16MB` 大文件自动切分 4 路并发流并行传输（`512KB` 读流 + `4MB` Socket 缓冲调优），传输期间自动暂停后台全网段扫描，消除单流锯齿与空口抢占。
+- **📱 手机网页端 4 路并发分片上传 & 断点范围下载**：手机上传 `>= 8MB` 文件自动启用 4 路并发 `PUT` 分片（带重试与实时中止同步），下载支持 HTTP `206` `Range` 分段读取。
+- **🛡️ 代理 TUN/虚拟网卡抗干扰与一键防火墙放行**：自动过滤 `Mihomo`/`Clash`/`vEthernet`/`WSL` 等虚拟网卡干扰，内置 `专用 + 公用网络` 端口一键放行与系统热点设置直达兜底。
+- **🎨 浅色主题全量对比度校准**：修复浅色模式下标签文字发淡、警告提示字色过浅及渐变按钮反色等问题。
 
 ---
 
 ## 核心功能与架构亮点
 
-### ⚡ 1. 跑满物理带宽与工业级可靠性保障
-- **TCP Raw Socket 极速串流**：采用纯原生流式 TCP 套接字通道，规避 HTTP 分块开销，轻松跑满千兆 / 2.5G / Wi-Fi 6 局域网带宽（实测达 120MB/s+）。
-- **机械硬盘 (HDD) 自适应写入速率平滑队列**：针对超大文件（>20GB）接收端加入动态背压平滑队列，防止突发高速写入导致 OS 脏页饱和与磁盘 I/O 挤占系统卡顿。
-- **未完成传输 `.part` 文件临时隔离与原子替换**：传输中写入临时 `.part` 文件，校验通过后原子重命名替换；传输异常或主动中止时自动清除碎片，绝不残留损坏文件。
-- **单实例互斥锁与端口守护**：依托 `app.requestSingleInstanceLock()` 保证底层 `12138` 与 `12139` 端口独占，防止多开冲突；重复启动自动激活唤醒前台窗口。
-- **传输中安全退出拦截与双重确认**：在传输进行中拦截意外点击关闭窗口事件，弹出防误触弹窗，确保大文件传输不被误杀。
+### ⚡ 1. 4 路并发传输与工业级可靠性保障
+- **Protocol v2 多流并发 TCP**：向后兼容旧版协议，大文件自动 4 路并行分片落盘（预分配 `.part` 并立即释放预分配句柄，避免 Windows `EBUSY`），小文件流水线连续发送，完成时异步 `fs.promises.rename` 原子提交。
+- **传输期智能静默扫描**：数据收发活跃时自动挂起 20 秒一次的 `/24` 端口扫描，防止 ARP/SYN 探测打断 Wi-Fi 6 连续突发。
+- **机械硬盘 (HDD) 自适应写入平滑队列**：`48MB` / `16MB` 动态背压队列平滑磁盘写入节奏，防止 OS 脏页饱和与界面卡顿，同时避免误触零窗口降速。
+- **单实例互斥锁与安全退出拦截**：`app.requestSingleInstanceLock()` 独占 `12138` / `12139` 端口，传输过程中拦截误关窗口并弹出双重确认。
 
-### 📱 2. 手机端免安装 APP 极速扫码互传
-- **网页共享引擎**：内置零依赖 HTTP / WebSocket 微服务，手机连接同一 Wi-Fi 扫码即可直接在 Safari / Chrome 中收发文件，支持 PIN 码安全隔离。
-- **双重屏幕保活与微循环防后台休眠**：采用 W3C Screen Wake Lock API + 1fps 内存微视频 + 44 字节静音 WAV 微音频循环双重兜底，防止低端安卓或 iOS 切后台内核被系统挂起中断。
-- **手机在线感知与即时推送**：手机连接后网页共享弹窗即刻展示动态脉冲感知徽章，支持电脑端一键推送到手机网页下载区。
+### 📡 2. 5GHz 热点点对点直连组网
+- **一键建链与凭证自动下发**：自动检测物理无线网卡频段并尝试锁定 `5GHz`，支持沿用系统自定义热点密码或生成一次性 8 位随机密码；同时生成 `WIFI:` 标准二维码供手机及新增设备扫码直连。
+- **从机双确认自动切网与 15 秒回滚**：对端 PC 弹出接收邀请，确认后先备份当前 Wi-Fi 名称再切换至宿主热点；15 秒内未获取 `192.168.137.x` 自动回滚原网络，传完自动弹出“一键切回原 Wi-Fi”并清理临时配置。
+- **三重兜底防踩坑**：自动过滤虚拟/TUN 网卡、启动失败或回退 `2.4GHz` 时提供系统热点设置直达入口、内置一键放行公用网络防火墙按钮。
 
-### 🚀 3. 零磁盘 I/O 纯内存复用测速
-- **物理局域网通道测速**：一键对目标 PC 或手机进行真实吞吐测试，Buffer 内存复用循环，完全不写硬盘。
-- **网络瓶颈诊断提示**：智能识别传输受限原因，并针对代理梯子 TUN/回环劫持、2.4GHz/5GHz 频段混用提供精准优化建议。
+### 📱 3. 手机端免安装 APP 极速扫码互传
+- **分片并发网页共享引擎**：内置零依赖 HTTP / SSE 服务（`12139`），4 位 PIN 码安全隔离，手机 Safari / Chrome 扫码即可 4 路并发分片上传或高速下载，并支持电脑中转手机互传。
+- **双重屏幕保活与防后台休眠**：W3C Screen Wake Lock API + 1fps 内存微视频 + 静音 WAV 循环兜底，防止手机切后台或息屏中断传输。
 
-### 🔍 4. 动态雷达设备感知与现代美学
-- **智能雷达扫描**：UDP 局域网广播感知结合局域网 TCP 轮询，开机即显在线电脑与手机，支持点击直发与 IP 直连。
-- **iOS 灵动岛交互 (Dynamic Island)**：置顶悬浮动态岛，展示实时速度、剩余时间、并支持暂停、恢复与中止。
-- **白天 / 黑夜高对比度双主题**：精心调校的毛玻璃质感，配备萌趣柴犬头像身份系统。
+### 🚀 4. 零磁盘 I/O 测速与现代美学交互
+- **4 流纯内存通道测速**：Buffer 内存复用直接测出物理局域网瓶颈，智能提示代理 TUN 劫持或 2.4GHz 频段降级。
+- **秒级热点感知雷达**：结合 mDNS、ARP 热点表快查与子网扫描，接入 `192.168.137.x` 后秒级发现宿主；配合灵动岛实时悬浮控制与校准后的白天/黑夜毛玻璃双主题。
 
 ---
 
 ## 快速下载与安装
 
 ### 📥 安装包下载
-为避免大体积二进制文件污染 Git 仓库历史，安装包现已统一迁移至 **GitHub Releases** 托管分发：
+为避免大体积二进制文件污染 Git 仓库历史，安装包现已统一托管至 **GitHub Releases**：
 - 🚀 [**前往 GitHub Releases 下载最新 Windows 安装包**](https://github.com/quantum-potato19/LAN-Transfer/releases)
 - 📦 [**查看历史全部版本与更新日志**](https://github.com/quantum-potato19/LAN-Transfer/releases)
 
 ### 💿 安装指南
 1. 点击上方链接前往 [**GitHub Releases**](https://github.com/quantum-potato19/LAN-Transfer/releases) 页面下载最新发布的安装程序（`LAN Transfer_Setup_*.exe`）。
 2. 双击运行 `LAN Transfer_Setup_1.2.1.exe` 安装程序，按提示完成安装。
-3. 安装完成后打开桌面快捷方式使用；如需与手机互传，点击侧边栏 **“手机扫码互传”** 展开二维码扫码即可。
+3. 两台设备纯无线互传若被路由器拖慢，可在雷达页点击目标设备卡片上的 **“⚡ 热点直连加速”**；如需与手机互传，点击侧边栏 **“手机扫码互传”** 扫码即可。
 
 ---
 
 ## 局域网排查指南
 
-若两台设备无法扫描到对方或传输连接失败，请按顺序检查：
-1. **网络配置文件改为“专用”**：Windows 默认的“公用网络”会防火墙阻断局域网嗅探。右下角网络图标 -> 属性 -> 将“公用”改为 **“专用”**。
-2. **安全软件放行**：检查火绒、360 或 Defender，将 `12138` 和 `12139` 端口加入允许放行规则。
-3. **关闭梯子/代理的本地回环接管**：部分 VPN / 代理客户端（如 Clash / v2ray / Sing-box）开启 TUN 模式后会限制本地回环与 LAN 流量，导致测速在 20MB/s 封顶，测速前建议暂时绕过局域网或退出。
+若两台设备无法扫描到对方或纯无线速度偏低，请按顺序检查：
+1. **双无线经路由器中转瓶颈（~20 MB/s）**：两台电脑同时连路由器 Wi-Fi 会产生双跳半双工竞争，建议直接使用软件内置的 **“⚡ 热点直连加速”** 建立 `192.168.137.x` 5GHz 直连通道。
+2. **连入热点后被“公用网络”防火墙拦截**：在软件 **系统设置** 或 **5GHz 热点直连** 弹窗中点击一次 **“一键放行端口”**（放行 `12138`/`12139` 与 `5353` 端口）。
+3. **关闭梯子/代理的本地回环或局域网接管**：Clash / Mihomo / v2ray / Sing-box 开启 TUN 模式时请绕过 `192.168.0.0/16` 局域网网段，避免影响热点创建或测速上限。
 
 ---
 
